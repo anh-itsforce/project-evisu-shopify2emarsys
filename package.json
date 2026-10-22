@@ -1,0 +1,11 @@
+{
+  "name": "evisu-shopify2emarsys-project",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "sam build",
+    "validate": "sam validate --lint",
+    "deploy:preview": "sam deploy --config-env staging --no-execute-changeset",
+    "compliance": "python scripts/check-compliance.py"
+  }
+}

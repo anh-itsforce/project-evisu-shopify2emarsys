@@ -1,0 +1,4 @@
+aws-sam-cli==1.169.0
+# SAM 1.169 requires cfn-lint >=1.52,<1.54.
+cfn-lint==1.53.0
+guardpycfn==0.1.0

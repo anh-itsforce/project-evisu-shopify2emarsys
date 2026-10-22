@@ -1,0 +1,22 @@
+{
+  "Comment": "Process store keys in parallel; no automatic retries of partial contact writes.",
+  "StartAt": "Process Stores in Parallel",
+  "States": {
+    "Process Stores in Parallel": {
+      "Type": "Map",
+      "InputPath": "$.stores",
+      "MaxConcurrency": 40,
+      "Iterator": {
+        "StartAt": "Process Store",
+        "States": {
+          "Process Store": {
+            "Type": "Task",
+            "Resource": "${ProcessStoreFunctionArn}",
+            "End": true
+          }
+        }
+      },
+      "End": true
+    }
+  }
+}

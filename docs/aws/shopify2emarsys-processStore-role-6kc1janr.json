@@ -1,0 +1,84 @@
+{
+  "role": {
+    "Role": {
+      "Path": "/service-role/",
+      "RoleName": "shopify2emarsys-processStore-role-6kc1janr",
+      "RoleId": "AROATSSRPGM43RTSSM7GW",
+      "Arn": "arn:aws:iam::246057743161:role/service-role/shopify2emarsys-processStore-role-6kc1janr",
+      "CreateDate": "2024-08-22T09:57:04+00:00",
+      "AssumeRolePolicyDocument": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "lambda.amazonaws.com"
+            },
+            "Action": "sts:AssumeRole"
+          }
+        ]
+      },
+      "MaxSessionDuration": 3600,
+      "RoleLastUsed": {
+        "LastUsedDate": "2026-10-22T02:01:03+00:00",
+        "Region": "ap-southeast-1"
+      }
+    }
+  },
+  "inline": {
+    "ShopifyToEmarsys": {
+      "RoleName": "shopify2emarsys-processStore-role-6kc1janr",
+      "PolicyName": "ShopifyToEmarsys",
+      "PolicyDocument": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Sid": "VisualEditor0",
+            "Effect": "Allow",
+            "Action": [
+              "ssm:GetParametersByPath",
+              "ssm:GetParameters",
+              "ssm:GetParameter"
+            ],
+            "Resource": "arn:aws:ssm:ap-southeast-1:246057743161:parameter/ShopifyToEmarsys/storesConfigData"
+          },
+          {
+            "Sid": "VisualEditor1",
+            "Effect": "Allow",
+            "Action": "ssm:DescribeParameters",
+            "Resource": "*"
+          }
+        ]
+      }
+    }
+  },
+  "managed": {
+    "AWSLambdaBasicExecutionRole-ce193a47-999b-4bc8-b5ee-24278ea831a2": {
+      "PolicyVersion": {
+        "Document": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "logs:CreateLogGroup",
+              "Resource": "arn:aws:logs:ap-southeast-1:246057743161:*"
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "logs:CreateLogStream",
+                "logs:PutLogEvents"
+              ],
+              "Resource": [
+                "arn:aws:logs:ap-southeast-1:246057743161:log-group:/aws/lambda/shopify2emarsys-processStore:*"
+              ]
+            }
+          ]
+        },
+        "VersionId": "v1",
+        "IsDefaultVersion": true,
+        "CreateDate": "2024-08-22T09:57:04+00:00"
+      }
+    }
+  }
+}

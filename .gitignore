@@ -1,0 +1,8 @@
+node_modules/
+.aws-sam/
+.local/
+.venv/
+.DS_Store
+.env
+.env.*
+!*.example

@@ -1,0 +1,28 @@
+# Project-specific baseline; not a full compliance certification.
+let queues = Resources.*[ Type == 'AWS::SQS::Queue' ]
+let logs = Resources.*[ Type == 'AWS::Logs::LogGroup' ]
+let functions = Resources.*[ Type == 'AWS::Serverless::Function' ]
+rule queue_encryption when %queues !empty {
+  %queues.Properties.SqsManagedSseEnabled == true
+}
+rule log_retention when %logs !empty {
+  %logs.Properties.RetentionInDays >= 30
+  %logs.DeletionPolicy == 'Retain'
+}
+rule schedule_opt_in {
+  Parameters.ScheduleState.Default == 'DISABLED'
+}
+rule scoped_function_roles when %functions !empty {
+  %functions.Properties.Role exists
+}
+rule secret_references {
+  Resources.ProcessStoreFunction.Properties.Environment.Variables.EMARSYS_PARAMETER_PATH exists
+  Resources.ProcessStoreFunction.Properties.Environment.Variables.API_PASSWORD !exists
+  Resources.ProcessStoreFunction.Properties.Environment.Variables.API_USERNAME !exists
+}
+rule workflow_payload_logging_disabled {
+  Resources.SyncStateMachine.Properties.Logging.IncludeExecutionData == false
+}
+rule starter_failure_capture {
+  Resources.StarterFunction.Properties.DeadLetterQueue.Type == 'SQS'
+}

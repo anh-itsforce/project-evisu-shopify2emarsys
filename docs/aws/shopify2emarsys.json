@@ -1,0 +1,21 @@
+{
+  "FunctionName": "shopify2emarsys",
+  "Runtime": "nodejs20.x",
+  "Role": "arn:aws:iam::246057743161:role/service-role/shopify2emarsys-role-utn3mzz7",
+  "Handler": "index.mainHandler",
+  "Timeout": 3,
+  "MemorySize": 128,
+  "EnvironmentKeys": [
+    "SSM_PARAMETER_PATH",
+    "ENVIRONMENT",
+    "STATE_MACHINE_ARN"
+  ],
+  "Architectures": [
+    "x86_64"
+  ],
+  "LoggingConfig": {
+    "LogFormat": "Text",
+    "LogGroup": "/aws/lambda/shopify2emarsys"
+  },
+  "CodeSha256": "oi7o3PpVHsYSjGkV1VnSIOSRNMzTwoyxtxq6IymtmUE="
+}

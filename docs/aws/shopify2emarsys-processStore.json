@@ -1,0 +1,22 @@
+{
+  "FunctionName": "shopify2emarsys-processStore",
+  "Runtime": "nodejs20.x",
+  "Role": "arn:aws:iam::246057743161:role/service-role/shopify2emarsys-processStore-role-6kc1janr",
+  "Handler": "index.processStoreHandler",
+  "Timeout": 900,
+  "MemorySize": 256,
+  "EnvironmentKeys": [
+    "API_USERNAME",
+    "SSM_PARAMETER_PATH",
+    "ENVIRONMENT",
+    "API_PASSWORD"
+  ],
+  "Architectures": [
+    "x86_64"
+  ],
+  "LoggingConfig": {
+    "LogFormat": "Text",
+    "LogGroup": "/aws/lambda/shopify2emarsys-processStore"
+  },
+  "CodeSha256": "Ck3QrsQOe8psdfzMvbd64sCQUcjGb1PVsNHJMS4i/kI="
+}

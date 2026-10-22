@@ -1,0 +1,23 @@
+{
+  "name": "evisu-shopify-to-emarsys",
+  "version": "1.0.0",
+  "description": "AWS Lambda function to convert Shopify sync data to Emarsys ",
+  "main": "index.mjs",
+  "type": "module",
+  "scripts": {
+    "test": "node --test ../test/*.test.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-sfn": "3.1155.0",
+    "@aws-sdk/client-ssm": "3.1155.0",
+    "shopify-api-node": "^3.13.1",
+    "winston": "^3.13.0"
+  },
+  "keywords": [],
+  "author": "Branch8 Dev",
+  "license": "ISC",
+  "private": true,
+  "engines": {
+    "node": ">=24 <25"
+  }
+}

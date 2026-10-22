@@ -1,0 +1,237 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Shopify to Emarsys scheduled synchronization with parallel per-store workers and disabled-by-default schedules.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    ref: [docs/deployment.md]
+    must:
+      - Keep schedules disabled until credentials and cutover are approved.
+      - This creates new resources; it does not adopt the existing console-created resources.
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: staging
+    AllowedValues: [dev, staging, prod]
+  SSMParameterPath:
+    Type: String
+    AllowedPattern: '^/[a-zA-Z0-9_./-]+$'
+    Description: Existing SecureString JSON containing stores. Use separate test-store credentials for staging.
+  EmarsysParameterPath:
+    Type: String
+    AllowedPattern: '^/[a-zA-Z0-9_./-]+$'
+    Description: Existing SecureString JSON with API_USERNAME and API_PASSWORD; never pass credential values here.
+  ConfigKmsKeyArn:
+    Type: String
+    Default: ''
+    Description: Optional customer-managed KMS key used by both parameters. Empty for alias/aws/ssm.
+  ShopifyApiVersion:
+    Type: String
+    Default: '2026-07'
+    AllowedPattern: '^20[0-9]{2}-(01|04|07|10)$'
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [DISABLED, ENABLED]
+Conditions:
+  HasConfigKmsKey: !Not [!Equals [!Ref ConfigKmsKeyArn, '']]
+Globals:
+  Function:
+    Runtime: nodejs24.x
+    Architectures: [x86_64]
+    CodeUri: src/
+    Environment:
+      Variables:
+        ENVIRONMENT: !Ref EnvironmentName
+        SSM_PARAMETER_PATH: !Ref SSMParameterPath
+Resources:
+  StarterLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RetentionInDays: 30
+  WorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RetentionInDays: 30
+  WorkflowLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RetentionInDays: 30
+  StarterFailureQueue:
+    Type: AWS::SQS::Queue
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+  StarterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: StarterAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt StarterLogGroup.Arn
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SSMParameterPath}'
+              - Effect: Allow
+                Action: states:StartExecution
+                Resource: !Ref SyncStateMachine
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt StarterFailureQueue.Arn
+              - !If
+                - HasConfigKmsKey
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref ConfigKmsKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: !Sub 'ssm.${AWS::Region}.${AWS::URLSuffix}'
+                - !Ref AWS::NoValue
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: WorkerAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt WorkerLogGroup.Arn
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SSMParameterPath}'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${EmarsysParameterPath}'
+              - !If
+                - HasConfigKmsKey
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref ConfigKmsKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: !Sub 'ssm.${AWS::Region}.${AWS::URLSuffix}'
+                - !Ref AWS::NoValue
+  StarterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: index.mainHandler
+      Role: !GetAtt StarterRole.Arn
+      Timeout: 30
+      MemorySize: 128
+      LoggingConfig:
+        LogGroup: !Ref StarterLogGroup
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt StarterFailureQueue.Arn
+      Environment:
+        Variables:
+          STATE_MACHINE_ARN: !Ref SyncStateMachine
+      Events:
+        Morning:
+          Type: Schedule
+          Properties:
+            Schedule: cron(0 2 * * ? *)
+            State: !Ref ScheduleState
+        Evening:
+          Type: Schedule
+          Properties:
+            Schedule: cron(0 14 * * ? *)
+            State: !Ref ScheduleState
+  ProcessStoreFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: index.processStoreHandler
+      Role: !GetAtt WorkerRole.Arn
+      Timeout: 900
+      MemorySize: 256
+      LoggingConfig:
+        LogGroup: !Ref WorkerLogGroup
+      Environment:
+        Variables:
+          EMARSYS_PARAMETER_PATH: !Ref EmarsysParameterPath
+          SHOPIFY_API_VERSION: !Ref ShopifyApiVersion
+  SyncStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: STANDARD
+      DefinitionUri: statemachine/sync.asl.json
+      DefinitionSubstitutions:
+        ProcessStoreFunctionArn: !GetAtt ProcessStoreFunction.Arn
+      Logging:
+        Level: ERROR
+        IncludeExecutionData: false
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt WorkflowLogGroup.Arn
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt ProcessStoreFunction.Arn
+            # CloudWatch log-delivery APIs require Resource '*'.
+            - Effect: Allow
+              Action:
+                - logs:CreateLogDelivery
+                - logs:GetLogDelivery
+                - logs:UpdateLogDelivery
+                - logs:DeleteLogDelivery
+                - logs:ListLogDeliveries
+                - logs:PutResourcePolicy
+                - logs:DescribeResourcePolicies
+                - logs:DescribeLogGroups
+              Resource: '*'
+  WorkflowFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Investigate failed store syncs; no automatic replay of partial writes.
+      Namespace: AWS/States
+      MetricName: ExecutionsFailed
+      Dimensions:
+        - Name: StateMachineArn
+          Value: !Ref SyncStateMachine
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+Outputs:
+  StarterFunctionName:
+    Description: Entry Lambda; invoking it starts real synchronization.
+    Value: !Ref StarterFunction
+  WorkerFunctionName:
+    Description: Per-store worker; not an HTTP endpoint.
+    Value: !Ref ProcessStoreFunction
+  StateMachineArn:
+    Description: Standard synchronization workflow ARN.
+    Value: !Ref SyncStateMachine
+  StarterFailureQueueUrl:
+    Description: Failed asynchronous starter invocations, retained for diagnosis.
+    Value: !Ref StarterFailureQueue

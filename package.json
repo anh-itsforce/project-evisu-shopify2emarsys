@@ -2,6 +2,7 @@
   "name": "evisu-shopify2emarsys-project",
   "private": true,
   "scripts": {
+    "local:resubscribe": "node local-scripts/resubscribe-csv.mjs",
     "local:sync": "node local-scripts/run-store.mjs",
     "test": "node --test test/*.test.mjs",
     "build": "sam build",

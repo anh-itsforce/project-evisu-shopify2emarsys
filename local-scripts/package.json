@@ -1,0 +1,7 @@
+{
+  "name": "evisu-local-scripts",
+  "private": true,
+  "dependencies": {
+    "csv-parse": "7.0.3"
+  }
+}

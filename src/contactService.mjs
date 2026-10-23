@@ -1,9 +1,9 @@
 import {getEmarsys} from "./authenticatedService.mjs";
-import Shopify from 'shopify-api-node';
+import { createShopifyClient, CUSTOMER_FIELDS, normalizeCustomer } from './shopifyCustomers.mjs';
 import { logger, handleError } from './utils.mjs'
 
 export async function syncedContacts(shopifyCredentials, emarsysCredentials, {
-  createShopify = credentials => new Shopify(credentials),
+  createShopify = createShopifyClient,
   createEmarsys = getEmarsys,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
 } = {}) {
@@ -62,16 +62,7 @@ export async function syncedContacts(shopifyCredentials, emarsysCredentials, {
           customers(first: 250, after: $cursor, query: "updated_at:>='${filterDate}'") {
             edges {
               node {
-                id
-                email
-                firstName
-                lastName
-                createdAt
-                updatedAt
-                emailMarketingConsent {
-                  marketingState
-                  marketingOptInLevel
-                }
+                ${CUSTOMER_FIELDS}
               }
               cursor
             }
@@ -97,24 +88,7 @@ export async function syncedContacts(shopifyCredentials, emarsysCredentials, {
         throw customersQueryError;
       }
       
-      const customers = result.customers.edges.map(edge => {
-        const customer = edge.node;
-        // Convert GraphQL ID to numeric ID by extracting from gid
-        const numericId = customer.id.split('/').pop();
-        
-        return {
-          id: numericId,
-          email: customer.email,
-          first_name: customer.firstName,
-          last_name: customer.lastName,
-          created_at: customer.createdAt,
-          updated_at: customer.updatedAt,
-          email_marketing_consent: {
-            state: customer.emailMarketingConsent?.marketingState?.toLowerCase() || 'not_subscribed',
-            opt_in_level: customer.emailMarketingConsent?.marketingOptInLevel?.toLowerCase() || 'single_opt_in'
-          }
-        };
-      });
+      const customers = result.customers.edges.map(edge => normalizeCustomer(edge.node));
       
       allCustomers = allCustomers.concat(customers);
       logger.info(`[${store}] Total customers fetched so far: ${allCustomers.length}`);
@@ -129,6 +103,14 @@ export async function syncedContacts(shopifyCredentials, emarsysCredentials, {
     throw error; // Rethrow the error for it to be caught in the main handler
   }
   
+  return syncCustomerRecords(allCustomers, { store, shopName }, emarsysCredentials, { createEmarsys, sleep });
+}
+
+// Shared by the scheduled Lambda and targeted local recovery scripts.
+export async function syncCustomerRecords(allCustomers, { store, shopName }, emarsysCredentials, {
+  createEmarsys = getEmarsys,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+} = {}) {
   if (allCustomers && allCustomers.length !== 0) {
     const initEmarsys = await createEmarsys(emarsysCredentials);
     const emarsysContacts = [];

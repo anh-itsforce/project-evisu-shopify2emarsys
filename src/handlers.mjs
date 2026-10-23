@@ -1,3 +1,5 @@
+import { DEFAULT_SHOPIFY_API_VERSION } from './runtimeConfig.mjs';
+
 // Injectable boundaries let tests verify orchestration without AWS or customer writes.
 export function createHandlers({ readParameter, startExecution, syncContacts, env = process.env }) {
   async function readJson(name) {
@@ -42,7 +44,7 @@ export function createHandlers({ readParameter, startExecution, syncContacts, en
       const credentials = await readJson(env.EMARSYS_PARAMETER_PATH);
       if (!credentials.API_USERNAME || !credentials.API_PASSWORD) throw new Error('Incomplete Emarsys credentials');
       try {
-        await syncContacts({ shopName, apiKey, password, apiVersion: env.SHOPIFY_API_VERSION || '2026-07' }, credentials);
+        await syncContacts({ shopName, apiKey, password, apiVersion: env.SHOPIFY_API_VERSION || DEFAULT_SHOPIFY_API_VERSION }, credentials);
       } catch {
         // Third-party exception bodies can contain customer records or request credentials.
         throw new Error('Store synchronization failed; inspect sanitized worker logs');

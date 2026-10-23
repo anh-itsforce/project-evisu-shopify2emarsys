@@ -28,6 +28,7 @@ Node.js 24 and Python 3.12+ are used for the restored project. SAM CLI and cfn-l
 ```bash
 source .venv/bin/activate
 npm ci --prefix src --ignore-scripts
+npm ci --prefix local-scripts --ignore-scripts
 npm test
 SAM_CLI_TELEMETRY=0 npm run validate
 SAM_CLI_TELEMETRY=0 npm run build

@@ -16,6 +16,7 @@ EventBridge rules (09:00 / 21:00 Vietnam; disabled by default)
 - `src/`: application code and locked npm dependencies.
 - `config/`: sanitized examples; do not put real credentials in this directory.
 - `events/`: input examples. Invoking these against real credentials performs writes.
+- `local-scripts/`: local-only entry points that reuse the Lambda source directly; see [local execution instructions](local-scripts/README.md).
 - `docs/aws/`: observed definition, original incomplete template and sanitized metadata/policies. These are evidence, not deployment templates.
 - `docs/deployment.md`: prerequisites, deliberate differences, deploy/cutover/rollback.
 - `docs/validation.md`: actual validation results and remaining limits.

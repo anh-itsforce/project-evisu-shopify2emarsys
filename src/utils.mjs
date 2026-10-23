@@ -1,3 +1,4 @@
+import { EmarsysRequestError } from './authenticatedService.mjs'
 import winston from 'winston'
 
 // Logger configuration (you can customize this)
@@ -16,7 +17,9 @@ export const logger = winston.createLogger({
 })
 
 export function handleError(error) {
-  logger.error('Upstream request failed') // Never log third-party error bodies or credentials.
+  logger.error(error instanceof EmarsysRequestError
+    ? `Upstream request failed: ${JSON.stringify(error.diagnostics)}`
+    : 'Upstream request failed') // Never log third-party error bodies or credentials.
 
   // Additional error handling actions (optional)
   // - Notify administrators

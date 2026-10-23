@@ -82,3 +82,18 @@ Disable the new schedules first, inspect running executions and allow in-flight 
 CloudFormation rollback cannot undo writes already made to Emarsys. The rolling 24-hour window is not a durable checkpoint; outages longer than 24 hours can miss changes. Backfills need a separately reviewed bounded process.
 
 WSSE is preserved for compatibility, not as a long-term authentication design. SAP announces its retirement at the end of 2026; plan OIDC migration and credential provisioning separately before that deadline. [SAP API authentication notice](https://help.sap.com/docs/SAP_EMARSYS/5d44574160f44536b0130abf58cb87cc/fdf6023c74c11014b724bbfdb6028c98.html)
+
+## Contact deletion policy (updated 2026-10-22)
+
+The sync now preserves the original subscription predicate: only `marketingState` normalized to `subscribed` is subscribed. Every other state, including missing consent, is not subscribed.
+
+- Subscribed customers retain the existing contact upsert mapping.
+- Non-subscribed customers are never upserted; their entire Emarsys contact is deleted by email using `POST /api/v2/contact/delete`, payload `{ "key_id": "3", "3": ["email"] }`.
+- Email is the deletion identifier, not Shopify customer ID. Empty emails are skipped. Deletion keys are trimmed, lowercased and deduplicated. A non-subscribed row wins over a subscribed duplicate email within the same store scan.
+- The decision is explicitly per store, even if another store has the same email subscribed. The workflow still runs stores in parallel, so a different store's upsert can recreate a deleted contact; final cross-store state is order-dependent. No cross-store precedence or permanent suppression is implemented.
+- The existing updated-in-the-last-24-hours filter is unchanged. This is not a full historical cleanup of every non-subscriber.
+- All Shopify pages are fetched before any writes. Upserts run first, followed by deletions, in batches of at most 1,000 with delays between requests. A failure stops subsequent batches and fails the worker; earlier successful writes are not rolled back.
+- Nonzero reply codes and per-contact errors in `data.errors` fail deletion. This includes missing-contact errors if Emarsys reports them: no undocumented error code is treated as successful deletion. Logs contain counts, not contact emails.
+- Emarsys API credentials must have delete-contacts permission in addition to update/create permission. Nothing was provisioned or deleted during development.
+
+Verification: `npm test` covers all non-subscribed states, unchanged subscribed mappings for seven stores/fallback, 1,001-contact pagination/batching, duplicate and empty emails, scan failure, second deletion-batch failure, the per-store decision and exact deletion request shape. Tests use fake clients only. A real integration check requires separately authorized test-contact writes.

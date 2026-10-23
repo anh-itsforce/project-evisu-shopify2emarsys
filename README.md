@@ -36,3 +36,7 @@ npm run compliance
 Tests use fake AWS and Emarsys clients and do not synchronize customers. Build packages code only; it does not deploy.
 
 See the deployment runbook before using `sam deploy`. A successful build is not a production integration test.
+
+## Current contact policy
+
+Only Shopify `SUBSCRIBED` customers are upserted. All other states (including missing consent) cause deletion of the whole Emarsys contact by email, based on the store currently syncing. The existing 24-hour update window still applies. See [deletion policy and cross-store behavior](docs/deployment.md#contact-deletion-policy-updated-2026-10-22) before enabling schedules.

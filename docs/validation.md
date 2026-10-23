@@ -40,3 +40,11 @@ npm audit --prefix src --omit=dev
 ```
 
 Full local guard results are saved to ignored `.local/compliance.json`. Raw discovery artifacts are under ignored `.local/aws-discovery`; selected non-secret evidence is under `docs/aws`.
+
+## Non-subscriber deletion update — 2026-10-22
+
+25 unit/integration-fixture tests passed, including store-local deletion for every non-SUBSCRIBED status, unchanged subscribed contact mapping, 1,001 deletion batching, missing/duplicate emails, failed pagination and deletion failures. SAM build passed for both functions. No live deletion, sync invocation or deployment was performed. The configured Emarsys user still needs delete permission verified through an authorized test-account integration run.
+
+## Deployment completed later on 2026-10-22
+
+The new production stack reached CREATE_COMPLETE with schedules disabled. The earlier statements that no stack/parameter had been created describe the pre-deployment stage, not the current state. See [deployment-2026-10-22.md](deployment-2026-10-22.md). No real synchronization or deletion was executed.

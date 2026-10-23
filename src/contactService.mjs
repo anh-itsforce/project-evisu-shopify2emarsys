@@ -2,8 +2,12 @@ import {getEmarsys} from "./authenticatedService.mjs";
 import Shopify from 'shopify-api-node';
 import { logger, handleError } from './utils.mjs'
 
-export async function syncedContacts(shopifyCredentials, emarsysCredentials) {
-  const shopify = new Shopify(shopifyCredentials);
+export async function syncedContacts(shopifyCredentials, emarsysCredentials, {
+  createShopify = credentials => new Shopify(credentials),
+  createEmarsys = getEmarsys,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+} = {}) {
+  const shopify = createShopify(shopifyCredentials);
   const store = shopifyCredentials.shopName;
   let allCustomers = [];
   let shopName = '';
@@ -20,7 +24,8 @@ export async function syncedContacts(shopifyCredentials, emarsysCredentials) {
     logger.info(`[${store}] Fetching shop name via GraphQL...`);
     let shopResult;
     try {
-      shopResult = await shopify.graphql(shopQuery);
+      // Passing variables forces shopify-api-node to send JSON, required by modern Admin API versions.
+      shopResult = await shopify.graphql(shopQuery, {});
       shopName = shopResult.shop.name;
       logger.info(`[${store}] Shop name fetched: ${shopName}`);
     } catch (shopQueryError) {
@@ -125,10 +130,25 @@ export async function syncedContacts(shopifyCredentials, emarsysCredentials) {
   }
   
   if (allCustomers && allCustomers.length !== 0) {
-    const initEmarsys = await getEmarsys(emarsysCredentials);
+    const initEmarsys = await createEmarsys(emarsysCredentials);
     const emarsysContacts = [];
+    const emailsToDelete = new Set();
+    let skippedWithoutEmail = 0;
+    // Match the original subscription predicate. Missing consent is not subscribed.
+    for (const customer of allCustomers) {
+      if (typeof customer.email !== 'string' || !customer.email.trim()) {
+        skippedWithoutEmail++;
+        continue;
+      }
+      if (customer.email_marketing_consent.state !== 'subscribed') {
+        emailsToDelete.add(customer.email.trim().toLowerCase());
+      }
+    }
     
     for (let customer of allCustomers) {
+      if (typeof customer.email !== 'string' || !customer.email.trim()) continue;
+      // A deletion wins over a duplicate subscribed row within this store batch.
+      if (emailsToDelete.has(customer.email.trim().toLowerCase())) continue;
       const createdAt = new Date(customer.created_at).toISOString().replace(/T/, ' ').replace(/\..+/, '');
       const updatedAt = new Date(customer.updated_at).toISOString();
       const isSubscribed = customer.email_marketing_consent.state === 'subscribed';
@@ -194,10 +214,29 @@ export async function syncedContacts(shopifyCredentials, emarsysCredentials) {
 
       // Avoid hitting the 1000 requests/min rate limit between batches
       if (i + BATCH_SIZE < emarsysContacts.length) {
-        await new Promise(resolve => setTimeout(resolve, BATCH_DELAY_MS));
+        await sleep(BATCH_DELAY_MS);
       }
     }
 
-    logger.info(`Synced a total of ${totalSynced} contacts to Emarsys`);
+    const deleteEmails = [...emailsToDelete];
+    let totalDeleted = 0;
+    if (emarsysContacts.length && deleteEmails.length) await sleep(BATCH_DELAY_MS);
+    for (let i = 0; i < deleteEmails.length; i += BATCH_SIZE) {
+      const batch = deleteEmails.slice(i, i + BATCH_SIZE);
+      try {
+        logger.info(`[${store}] Deleting batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(deleteEmails.length / BATCH_SIZE)} (${batch.length} contacts)`);
+        const deletion = await initEmarsys.deleteContactsByEmail(batch);
+        const alreadyAbsent = deletion?.alreadyAbsent || 0;
+        totalDeleted += batch.length - alreadyAbsent;
+        logger.info(`[${store}] Deletion batch completed: accepted=${batch.length - alreadyAbsent}, alreadyAbsent=${alreadyAbsent}`);
+      } catch (error) {
+        handleError(error);
+        throw error;
+      }
+      if (i + BATCH_SIZE < deleteEmails.length) await sleep(BATCH_DELAY_MS);
+    }
+    logger.info(`[${store}] Emarsys sync completed: upserted=${totalSynced}, deletionRequestsAccepted=${totalDeleted}, skippedWithoutEmail=${skippedWithoutEmail}`);
+    return { upserted: totalSynced, deletionRequestsAccepted: totalDeleted, skippedWithoutEmail };
+
   }
 }

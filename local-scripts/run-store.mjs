@@ -1,15 +1,15 @@
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
-const usage = `Run the Lambda store worker locally (performs real Emarsys writes).
+const usage = `Run subscribed-contact upserts locally (performs real Emarsys writes; never deletes).
 
 Usage: npm run local:sync -- --store <SSM-store-key>
 
 Required environment: AWS_REGION, SSM_PARAMETER_PATH, EMARSYS_PARAMETER_PATH
 Optional environment: AWS_PROFILE, SHOPIFY_API_VERSION (same default as Lambda)
 
-Uses the current src/index.mjs processStoreHandler directly.
-Selection, mapping, batching, upserts and deletions are identical to that worker.
+Uses src/index.mjs upsertStoreHandler. Selection and subscribed mapping match Lambda.
+Deletion requires the all-store Step Functions workflow.
 --help shows this message without loading the worker or accessing AWS.`;
 
 // Lazy loading keeps help/argument validation independent of AWS and dependencies.
@@ -30,9 +30,9 @@ export async function run(argv, {
   for (const name of ['AWS_REGION', 'SSM_PARAMETER_PATH', 'EMARSYS_PARAMETER_PATH']) {
     if (!env[name]?.trim()) throw new Error(`Missing ${name}`);
   }
-  const { processStoreHandler } = await loadWorker();
-  await processStoreHandler(values.store);
-  log('Store synchronization completed.');
+  const { upsertStoreHandler } = await loadWorker();
+  await upsertStoreHandler(values.store);
+  log('Subscribed contact upserts completed. Deletions require the all-store workflow.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

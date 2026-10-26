@@ -9,12 +9,12 @@ test('local CLI forwards the store key to the worker unchanged and awaits comple
   const events = [];
   await run(['--store', 'store-key'], {
     env,
-    loadWorker: async () => ({ processStoreHandler: async key => {
+    loadWorker: async () => ({ upsertStoreHandler: async key => {
       await Promise.resolve(); events.push(key);
     } }),
     log: message => events.push(message),
   });
-  assert.deepEqual(events, ['store-key', 'Store synchronization completed.']);
+  assert.deepEqual(events, ['store-key', 'Subscribed contact upserts completed. Deletions require the all-store workflow.']);
 });
 
 test('help and invalid input never load the worker', async () => {
@@ -32,7 +32,7 @@ test('worker failure propagates without success output or retry', async () => {
   let calls = 0;
   await assert.rejects(run(['--store', 'demo'], {
     env,
-    loadWorker: async () => ({ processStoreHandler: async () => { calls++; throw new Error('fixture failure'); } }),
+    loadWorker: async () => ({ upsertStoreHandler: async () => { calls++; throw new Error('fixture failure'); } }),
     log: () => assert.fail('must not report success'),
   }), /fixture failure/);
   assert.equal(calls, 1);

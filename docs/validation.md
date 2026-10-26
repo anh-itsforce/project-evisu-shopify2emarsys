@@ -48,3 +48,20 @@ Full local guard results are saved to ignored `.local/compliance.json`. Raw disc
 ## Deployment completed later on 2026-10-22
 
 The new production stack reached CREATE_COMPLETE with schedules disabled. The earlier statements that no stack/parameter had been created describe the pre-deployment stage, not the current state. See [deployment-2026-10-22.md](deployment-2026-10-22.md). No real synchronization or deletion was executed.
+
+## Batched all-store deletion — 2026-10-23 (local only)
+
+- 65 tests passed with fake clients / intercepted transport. New coverage includes the collection barrier, candidate deduplication, a subscription in any store, failed checks, partial/ambiguous responses, null versus missing consent fields, pagination caps, time budget exhaustion, configuration changes, expired runs, fresh checks on resume, unknown delete outcomes, failed-batch recovery, continuation cursor preservation and upsert-only local invocation.
+- SAM validate/cfn-lint passed. SAM build packages three functions. Packaged exports were imported without invoking a handler.
+- Nine project cfn-guard rules passed, including encrypted/retained candidate storage with TTL and the bounded 300-second deletion worker. `git diff --check` passed.
+- ASL control flow is covered by local graph assertions. This revision was not sent to AWS `ValidateStateMachineDefinition`; cloud service acceptance and integration remain unverified.
+- No deploy/change set, Lambda invocation, Step Functions execution, Shopify request or Emarsys request was performed. No production performance claim is made. The 900-second collection worker is unchanged; only the added verification/deletion work is split into bounded invocations.
+- Historical initial behavior (superseded by the automatic retry update below): a completed execution could contain deferred candidates requiring manual resume within seven days. Continuation execution success must be followed through the linked child execution.
+
+## Automatic retry across sync runs — 2026-10-23 (local only)
+
+- 75 tests passed. Added coverage for next-schedule retry without rediscovery, fresh all-store checks, new subscriptions, changed store configuration, repeated failures past audit TTL, partial collection writes, unknown Emarsys outcomes, queue deduplication/pagination, and conditional acknowledgement preserving newer observations.
+- SAM build and SAM validate/cfn-lint passed; all nine existing project guard rules passed. Packaged handler imported successfully without invocation. `git diff --check` passed.
+- The shared retry queue intentionally has no TTL; resolved entries are removed conditionally after recording the outcome. Run metadata/audit history still expires after seven days. IAM permits `DeleteItem` only for the `retry` partition of the candidate table.
+- Unresolved contacts are automatically checked again after all collection workers finish in the next sync. Manual resume is optional, not required for automatic retries. Earlier manual-only retry notes above describe the superseded implementation.
+- No deployment, AWS service validation/invocation, Shopify request, Emarsys request or real sync was performed. Cloud integration and throughput remain unverified. The existing no-overlapping-runs constraint remains; revision-checked acknowledgement is not a distributed workflow lock.

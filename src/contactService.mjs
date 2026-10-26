@@ -3,6 +3,7 @@ import { createShopifyClient, CUSTOMER_FIELDS, normalizeCustomer } from './shopi
 import { logger, handleError } from './utils.mjs'
 
 export async function syncedContacts(shopifyCredentials, emarsysCredentials, {
+  collectCandidates,
   createShopify = createShopifyClient,
   createEmarsys = getEmarsys,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -103,11 +104,12 @@ export async function syncedContacts(shopifyCredentials, emarsysCredentials, {
     throw error; // Rethrow the error for it to be caught in the main handler
   }
   
-  return syncCustomerRecords(allCustomers, { store, shopName }, emarsysCredentials, { createEmarsys, sleep });
+  return syncCustomerRecords(allCustomers, { store, shopName }, emarsysCredentials, { createEmarsys, sleep, collectCandidates });
 }
 
 // Shared by the scheduled Lambda and targeted local recovery scripts.
 export async function syncCustomerRecords(allCustomers, { store, shopName }, emarsysCredentials, {
+  collectCandidates,
   createEmarsys = getEmarsys,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
 } = {}) {
@@ -130,7 +132,8 @@ export async function syncCustomerRecords(allCustomers, { store, shopName }, ema
     for (let customer of allCustomers) {
       if (typeof customer.email !== 'string' || !customer.email.trim()) continue;
       // A deletion wins over a duplicate subscribed row within this store batch.
-      if (emailsToDelete.has(customer.email.trim().toLowerCase())) continue;
+      if (collectCandidates ? customer.email_marketing_consent.state !== 'subscribed'
+        : emailsToDelete.has(customer.email.trim().toLowerCase())) continue;
       const createdAt = new Date(customer.created_at).toISOString().replace(/T/, ' ').replace(/\..+/, '');
       const updatedAt = new Date(customer.updated_at).toISOString();
       const isSubscribed = customer.email_marketing_consent.state === 'subscribed';
@@ -200,6 +203,10 @@ export async function syncCustomerRecords(allCustomers, { store, shopName }, ema
       }
     }
 
+    if (collectCandidates) {
+      await collectCandidates([...emailsToDelete]);
+      return { upserted: totalSynced, deletionRequestsAccepted: 0, candidates: emailsToDelete.size, skippedWithoutEmail };
+    }
     const deleteEmails = [...emailsToDelete];
     let totalDeleted = 0;
     if (emarsysContacts.length && deleteEmails.length) await sleep(BATCH_DELAY_MS);

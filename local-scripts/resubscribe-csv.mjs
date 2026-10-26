@@ -4,12 +4,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { buildPlan, syncPlan } from './csv-sync.mjs';
+import { syncCrossStorePlan } from './cross-store-sync.mjs';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const usage = `Usage: npm run local:resubscribe -- --csv /path/input.csv [options]
 
   --stores <path>    Default: local-scripts/stores.json
   --validate-only    Validate CSV/configuration without network access
+  --all-store-checks Check every configured store and reconcile regional flags per email
   --execute          Write to Emarsys (default: Shopify reads + dry-run)
   --emarsys <path>   JSON with API_USERNAME and API_PASSWORD
                     Default: local-scripts/emarsys.json
@@ -18,7 +20,9 @@ const usage = `Usage: npm run local:resubscribe -- --csv /path/input.csv [option
 
 CSV requires Email and either Store or Subscribed in Shopify stores.
 Uses current Shopify data without an updated_at cutoff. Non-subscribed
-contacts follow the Lambda deletion policy. Missing matches are never deleted.
+contacts use the legacy per-store policy unless --all-store-checks is supplied.
+That mode requires successful checks in ALL configured stores and no subscription
+before deletion. Missing matches across all stores are never deleted.
 Multi-store rows run in CSV store order. Shared Emarsys fields use the last
 successful store's values, just as sequential Lambda workers would.
 No automatic resume: inspect the report before rerunning an interrupted write.`;
@@ -27,7 +31,7 @@ export async function run(argv) {
   const { values } = parseArgs({ args: argv, strict: true, allowPositionals: false, options: {
     csv: { type: 'string' }, stores: { type: 'string' }, emarsys: { type: 'string' },
     report: { type: 'string' }, execute: { type: 'boolean' },
-    'validate-only': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    'validate-only': { type: 'boolean' }, 'all-store-checks': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) { console.log(usage); return; }
   if (!values.csv) throw new Error('Missing --csv');
@@ -55,7 +59,8 @@ export async function run(argv) {
   await writeFile(reportPath, '{}\n', { flag: 'wx', mode: 0o600 });
   console.log(`Report: ${reportPath}`);
   console.log(values.execute ? 'EXECUTE: writing current Shopify data to Emarsys.' : 'DRY RUN: reading Shopify; Emarsys writes are simulated.');
-  const report = await syncPlan(plan, config.stores, credentials, {
+  const synchronize = values['all-store-checks'] ? syncCrossStorePlan : syncPlan;
+  const report = await synchronize(plan, config.stores, credentials, {
     execute: Boolean(values.execute),
     apiVersion: process.env.SHOPIFY_API_VERSION || undefined,
     save: async report => {

@@ -1,22 +1,121 @@
 {
-  "Comment": "Process store keys in parallel; no automatic retries of partial contact writes.",
-  "StartAt": "Process Stores in Parallel",
+  "Comment": "Collect into the durable cross-run retry queue, then bounded fresh all-store checks after upserts. Continue every 500 batches to bound execution history.",
+  "StartAt": "Initialize",
   "States": {
-    "Process Stores in Parallel": {
+    "Initialize": {
+      "Type": "Task",
+      "Resource": "${DeletionWorkflowFunctionArn}",
+      "Parameters": {
+        "action": "initialize",
+        "executionId.$": "$$.Execution.Id",
+        "input.$": "$"
+      },
+      "Next": "Resume or sync"
+    },
+    "Resume or sync": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.resume",
+          "BooleanEquals": true,
+          "Next": "Check batch"
+        }
+      ],
+      "Default": "Sync stores"
+    },
+    "Sync stores": {
       "Type": "Map",
-      "InputPath": "$.stores",
+      "ItemsPath": "$.stores",
       "MaxConcurrency": 40,
+      "ItemSelector": {
+        "storeName.$": "$$.Map.Item.Value",
+        "runId.$": "$.runId"
+      },
       "Iterator": {
-        "StartAt": "Process Store",
+        "StartAt": "Sync store",
         "States": {
-          "Process Store": {
+          "Sync store": {
             "Type": "Task",
             "Resource": "${ProcessStoreFunctionArn}",
             "End": true
           }
         }
       },
+      "ResultPath": null,
+      "Next": "Collection complete"
+    },
+    "Collection complete": {
+      "Type": "Task",
+      "Resource": "${DeletionWorkflowFunctionArn}",
+      "Parameters": {
+        "action": "ready",
+        "runId.$": "$.runId"
+      },
+      "Next": "Check batch"
+    },
+    "Check batch": {
+      "Type": "Task",
+      "Resource": "${DeletionWorkflowFunctionArn}",
+      "TimeoutSeconds": 310,
+      "Parameters": {
+        "action": "batch",
+        "runId.$": "$.runId",
+        "cursor.$": "$.cursor",
+        "batches.$": "$.batches"
+      },
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": null,
+          "Next": "Defer failed batch"
+        }
+      ],
+      "Next": "More candidates"
+    },
+    "Defer failed batch": {
+      "Type": "Task",
+      "Resource": "${DeletionWorkflowFunctionArn}",
+      "Parameters": {
+        "action": "recover",
+        "runId.$": "$.runId",
+        "cursor.$": "$.cursor",
+        "batches.$": "$.batches"
+      },
+      "Next": "More candidates"
+    },
+    "More candidates": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.hasMore",
+          "BooleanEquals": false,
+          "Next": "Complete"
+        },
+        {
+          "Variable": "$.batches",
+          "NumericGreaterThanEquals": 500,
+          "Next": "Continue execution"
+        }
+      ],
+      "Default": "Check batch"
+    },
+    "Continue execution": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::states:startExecution",
+      "Parameters": {
+        "StateMachineArn.$": "$$.StateMachine.Id",
+        "Input": {
+          "resumeRunId.$": "$.runId",
+          "resumeCursor.$": "$.cursor",
+          "AWS_STEP_FUNCTIONS_STARTED_BY_EXECUTION_ID.$": "$$.Execution.Id"
+        }
+      },
       "End": true
+    },
+    "Complete": {
+      "Type": "Succeed"
     }
   }
 }

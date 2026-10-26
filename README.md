@@ -6,13 +6,15 @@ Reconstructed from the downloaded Lambda source and read-only AWS discovery on 2
 EventBridge rules (09:00 / 21:00 Vietnam; disabled by default)
   → StarterFunction: read store keys from SSM
   → Standard Step Functions: Inline Map, up to 40 stores
-  → ProcessStoreFunction: Shopify customers updated in last 24h → Emarsys batches
+  → ProcessStoreFunction: subscribed upserts + durable deletion candidates
+  → Wait for every store to complete
+  → DeletionWorkflowFunction: batches of 10 → check every store → delete or defer
 ```
 
 ## Files
 
-- `template.yaml`: two Lambda functions, workflow, scoped IAM, schedules, log groups, starter failure queue and workflow failure alarm.
-- `statemachine/sync.asl.json`: deployable definition; receives `{ "stores": ["store-key"] }` and passes each key as a string to the worker.
+- `template.yaml`: three Lambda functions, an encrypted DynamoDB candidate table,, workflow, scoped IAM, schedules, log groups, starter failure queue and workflow failure alarm.
+- `statemachine/sync.asl.json`: deployable definition; reads authoritative store configuration at initialization; worker input is `{ "runId": "…", "storeName": "…" }`.
 - `src/`: application code and locked npm dependencies.
 - `config/`: sanitized examples; do not put real credentials in this directory.
 - `events/`: input examples. Invoking these against real credentials performs writes.
@@ -41,4 +43,6 @@ See the deployment runbook before using `sam deploy`. A successful build is not 
 
 ## Current contact policy
 
-Only Shopify `SUBSCRIBED` customers are upserted. All other states (including missing consent) cause deletion of the whole Emarsys contact by email, based on the store currently syncing. The existing 24-hour update window still applies. See [deletion policy and cross-store behavior](docs/deployment.md#contact-deletion-policy-updated-2026-10-22) before enabling schedules.
+Only Shopify `SUBSCRIBED` customers are upserted. Other states (including null consent) create deletion candidates. The workflow deletes by email only after successful checks in **every configured store** find no subscription. API errors, incomplete responses and insufficient time defer deletion. Unresolved emails stay in a durable queue and are automatically retried on the next successful sync, with fresh checks in every current store. Discovery retains the 24-hour update window; cross-store checks have no date cutoff. See [batched deletion and resume](docs/deployment.md#batched-cross-store-deletion-2026-10-23).
+
+This update is local only: no deployment or real sync was run. Local CSV recovery remains a separate legacy write policy; it does not use the new workflow guard.

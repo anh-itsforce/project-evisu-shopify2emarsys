@@ -8,8 +8,10 @@
     "test": "node --test ../test/*.test.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "3.1155.0",
     "@aws-sdk/client-sfn": "3.1155.0",
     "@aws-sdk/client-ssm": "3.1155.0",
+    "@aws-sdk/lib-dynamodb": "3.1155.0",
     "shopify-api-node": "^3.13.1",
     "winston": "^3.13.0"
   },

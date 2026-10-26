@@ -26,3 +26,13 @@ rule workflow_payload_logging_disabled {
 rule starter_failure_capture {
   Resources.StarterFunction.Properties.DeadLetterQueue.Type == 'SQS'
 }
+
+rule candidate_storage {
+  Resources.CandidateTable.Properties.SSESpecification.SSEEnabled == true
+  Resources.CandidateTable.Properties.TimeToLiveSpecification.Enabled == true
+  Resources.CandidateTable.DeletionPolicy == 'Retain'
+  Resources.CandidateTable.UpdateReplacePolicy == 'Retain'
+}
+rule bounded_deletion_worker {
+  Resources.DeletionWorkflowFunction.Properties.Timeout == 300
+}

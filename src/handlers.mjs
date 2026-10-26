@@ -1,7 +1,7 @@
 import { DEFAULT_SHOPIFY_API_VERSION } from './runtimeConfig.mjs';
 
 // Injectable boundaries let tests verify orchestration without AWS or customer writes.
-export function createHandlers({ readParameter, startExecution, syncContacts, env = process.env }) {
+export function createHandlers({ readParameter, startExecution, syncContacts, workflow, env = process.env }) {
   async function readJson(name) {
     if (!name) throw new Error('Missing SSM parameter path');
     const result = await readParameter({ Name: name, WithDecryption: true });
@@ -14,6 +14,29 @@ export function createHandlers({ readParameter, startExecution, syncContacts, en
       throw new Error('Invalid stores configuration');
     }
     return config.stores;
+  }
+  async function processStore(event, upsertOnly = false) {
+    const { storeName, runId } = event || {};
+    if (!upsertOnly) {
+      if (!runId || !workflow) throw new Error('Expected a workflow run');
+      await workflow.assertCollecting(runId);
+    }
+    if (typeof storeName !== 'string' || !storeName) throw new Error('Expected a store key string');
+    const stores = await readStores();
+    if (!Object.hasOwn(stores, storeName)) throw new Error('Store configuration not found');
+    const { shopName, apiKey, password } = stores[storeName];
+    if (![shopName, apiKey, password].every(v => typeof v === 'string' && v.length > 0)) {
+      throw new Error('Incomplete Shopify credentials');
+    }
+    const credentials = await readJson(env.EMARSYS_PARAMETER_PATH);
+    if (!credentials.API_USERNAME || !credentials.API_PASSWORD) throw new Error('Incomplete Emarsys credentials');
+    try {
+      await syncContacts({ shopName, apiKey, password, apiVersion: env.SHOPIFY_API_VERSION || DEFAULT_SHOPIFY_API_VERSION }, credentials, { collectCandidates: upsertOnly ? async () => {} : emails => workflow.collect(runId, emails) });
+    } catch {
+      // Third-party exception bodies can contain customer records or request credentials.
+      throw new Error('Store synchronization failed; inspect sanitized worker logs');
+    }
+    return { statusCode: 200, body: JSON.stringify({ message: `Processing completed for ${storeName}` }) };
   }
   return {
     async mainHandler(event = {}) {
@@ -33,23 +56,8 @@ export function createHandlers({ readParameter, startExecution, syncContacts, en
         throw error;
       }
     },
-    async processStoreHandler(storeName) {
-      if (typeof storeName !== 'string' || !storeName) throw new Error('Expected a store key string');
-      const stores = await readStores();
-      if (!Object.hasOwn(stores, storeName)) throw new Error('Store configuration not found');
-      const { shopName, apiKey, password } = stores[storeName];
-      if (![shopName, apiKey, password].every(v => typeof v === 'string' && v.length > 0)) {
-        throw new Error('Incomplete Shopify credentials');
-      }
-      const credentials = await readJson(env.EMARSYS_PARAMETER_PATH);
-      if (!credentials.API_USERNAME || !credentials.API_PASSWORD) throw new Error('Incomplete Emarsys credentials');
-      try {
-        await syncContacts({ shopName, apiKey, password, apiVersion: env.SHOPIFY_API_VERSION || DEFAULT_SHOPIFY_API_VERSION }, credentials);
-      } catch {
-        // Third-party exception bodies can contain customer records or request credentials.
-        throw new Error('Store synchronization failed; inspect sanitized worker logs');
-      }
-      return { statusCode: 200, body: JSON.stringify({ message: `Processing completed for ${storeName}` }) };
-    },
+    processStoreHandler: event => processStore(event),
+    // Local single-store runs cannot establish cross-store deletion eligibility.
+    upsertStoreHandler: storeName => processStore({ storeName }, true),
   };
 }

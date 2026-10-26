@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Shopify to Emarsys scheduled synchronization with parallel per-store workers and disabled-by-default schedules.
+Description: Shopify to Emarsys scheduled synchronization with subscribed upserts, durable candidates and batched all-store verification before deletion.
 Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
@@ -46,6 +46,26 @@ Globals:
         ENVIRONMENT: !Ref EnvironmentName
         SSM_PARAMETER_PATH: !Ref SSMParameterPath
 Resources:
+  CandidateTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Durable cross-run retry queue and expiring run history without customer data in workflow inputs.
+        must: [Retain on replacement, Check run expiry in application, Never expire unresolved retry queue entries]
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: runId, AttributeType: S}
+        - {AttributeName: key, AttributeType: S}
+      KeySchema:
+        - {AttributeName: runId, KeyType: HASH}
+        - {AttributeName: key, KeyType: RANGE}
+      SSESpecification: {SSEEnabled: true}
+      TimeToLiveSpecification: {AttributeName: expiresAt, Enabled: true}
+      Tags:
+        - {Key: Environment, Value: !Ref EnvironmentName}
   StarterLogGroup:
     Type: AWS::Logs::LogGroup
     DeletionPolicy: Retain
@@ -108,6 +128,10 @@ Resources:
                 - !Ref AWS::NoValue
   WorkerRole:
     Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Workers read runtime credentials and persist run-scoped deletion candidates.
+        must: [Scope database actions to the candidate table, Keep secrets out of policies]
     Properties:
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -116,6 +140,19 @@ Resources:
             Principal: {Service: lambda.amazonaws.com}
             Action: sts:AssumeRole
       Policies:
+        - PolicyName: CandidateAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:Query]
+                Resource: !GetAtt CandidateTable.Arn
+              - Effect: Allow
+                Action: dynamodb:DeleteItem
+                Resource: !GetAtt CandidateTable.Arn
+                Condition:
+                  ForAllValues:StringEquals:
+                    dynamodb:LeadingKeys: [retry]
         - PolicyName: WorkerAccess
           PolicyDocument:
             Version: '2012-10-17'
@@ -165,6 +202,10 @@ Resources:
             State: !Ref ScheduleState
   ProcessStoreFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Sync subscribed contacts and collect candidates before the verification barrier.
+        must: [Do not delete in the per-store worker]
     Properties:
       Handler: index.processStoreHandler
       Role: !GetAtt WorkerRole.Arn
@@ -176,13 +217,37 @@ Resources:
         Variables:
           EMARSYS_PARAMETER_PATH: !Ref EmarsysParameterPath
           SHOPIFY_API_VERSION: !Ref ShopifyApiVersion
+          CANDIDATE_TABLE: !Ref CandidateTable
+  DeletionWorkflowFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Bounded all-store verification after the store-sync barrier.
+        must: [No deletion on failed or incomplete checks, No customer payload logging]
+    Properties:
+      Handler: index.deletionWorkflowHandler
+      Role: !GetAtt WorkerRole.Arn
+      Timeout: 300
+      MemorySize: 256
+      LoggingConfig:
+        LogGroup: !Ref WorkerLogGroup
+      Environment:
+        Variables:
+          EMARSYS_PARAMETER_PATH: !Ref EmarsysParameterPath
+          SHOPIFY_API_VERSION: !Ref ShopifyApiVersion
+          CANDIDATE_TABLE: !Ref CandidateTable
   SyncStateMachine:
     Type: AWS::Serverless::StateMachine
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Finish every store upsert before bounded all-store deletion checks.
+        must: [Do not log customer payloads, Fail before deletion if collection fails]
     Properties:
       Type: STANDARD
       DefinitionUri: statemachine/sync.asl.json
       DefinitionSubstitutions:
         ProcessStoreFunctionArn: !GetAtt ProcessStoreFunction.Arn
+        DeletionWorkflowFunctionArn: !GetAtt DeletionWorkflowFunction.Arn
       Logging:
         Level: ERROR
         IncludeExecutionData: false
@@ -194,7 +259,9 @@ Resources:
           Statement:
             - Effect: Allow
               Action: lambda:InvokeFunction
-              Resource: !GetAtt ProcessStoreFunction.Arn
+              Resource:
+                - !GetAtt ProcessStoreFunction.Arn
+                - !GetAtt DeletionWorkflowFunction.Arn
             # CloudWatch log-delivery APIs require Resource '*'.
             - Effect: Allow
               Action:
@@ -207,6 +274,21 @@ Resources:
                 - logs:DescribeResourcePolicies
                 - logs:DescribeLogGroups
               Resource: '*'
+  WorkflowContinuationPolicy:
+    Type: AWS::IAM::Policy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Separate policy avoids a circular dependency for invoking the same workflow.
+        must: [Allow only this state machine as the continuation target]
+    Properties:
+      PolicyName: ContinueSyncExecution
+      Roles: [!Ref SyncStateMachineRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: states:StartExecution
+            Resource: !Ref SyncStateMachine
   WorkflowFailureAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -235,3 +317,6 @@ Outputs:
   StarterFailureQueueUrl:
     Description: Failed asynchronous starter invocations, retained for diagnosis.
     Value: !Ref StarterFailureQueue
+  CandidateTableName:
+    Description: Encrypted retry queue without TTL; run history expires separately. Every retry requires fresh all-store checks.
+    Value: !Ref CandidateTable
